@@ -18,7 +18,7 @@ tls-openssl = [
     "dep:axum-server",
     "axum-server/tls-openssl",
 ]
-tls-rustls = ["kube/rustls-tls", "dep:sha2"]
+tls-rustls = ["kube/rustls-tls", "kube/ring", "dep:sha2"]
 
 [dependencies]
 # unstable-runtime: Controller::owns_stream, needed to feed metadata-only
