@@ -13,7 +13,7 @@ default = ["tls-rustls"]
 # FIPS builds: RHEL's openssl is validated, ring and aws-lc-rs are not.
 openssl = ["tls-openssl"]
 tls-openssl = ["kube/openssl-tls"]
-tls-rustls = ["kube/rustls-tls"]
+tls-rustls = ["kube/rustls-tls", "kube/ring"]
 
 [dependencies]
 serde_json = { workspace = true }

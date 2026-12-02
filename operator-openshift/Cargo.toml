@@ -15,7 +15,7 @@ repository.workspace = true
 default = ["tls-rustls"]
 openssl = ["tls-openssl"]
 tls-openssl = ["modelexpress-operator/tls-openssl", "kube/openssl-tls"]
-tls-rustls = ["modelexpress-operator/tls-rustls", "kube/rustls-tls"]
+tls-rustls = ["modelexpress-operator/tls-rustls", "kube/rustls-tls", "kube/ring"]
 
 [dependencies]
 modelexpress-operator = { path = "../operator", default-features = false }

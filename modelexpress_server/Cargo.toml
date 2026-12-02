@@ -34,6 +34,7 @@ tls-openssl = [
 tls-rustls = [
     "modelexpress-common/tls-rustls",
     "kube/rustls-tls",
+    "kube/ring",
     "dep:rustls",
     "rustls/ring",
     "rustls/std",

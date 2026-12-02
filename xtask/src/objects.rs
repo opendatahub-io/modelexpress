@@ -354,10 +354,10 @@ pub fn network_policy() -> NetworkPolicy {
             ..ObjectMeta::default()
         },
         spec: Some(NetworkPolicySpec {
-            pod_selector: LabelSelector {
+            pod_selector: Some(LabelSelector {
                 match_labels: Some(pod_labels()),
                 ..LabelSelector::default()
-            },
+            }),
             policy_types: Some(vec!["Ingress".to_string(), "Egress".to_string()]),
             ingress: Some(metrics_ingress(telemetry::METRICS_PORT)),
             egress: Some(vec![NetworkPolicyEgressRule::default()]),
@@ -400,11 +400,11 @@ mod tests {
         let spec = network_policy().spec.expect("spec");
         let deployment = deployment(DEFAULT_IMAGE).spec.expect("spec");
         assert_eq!(
-            spec.pod_selector.match_labels,
+            spec.pod_selector.as_ref().expect("selector").match_labels,
             deployment.selector.match_labels
         );
         assert!(crate::bundle_policy::selects(
-            &spec.pod_selector,
+            spec.pod_selector.as_ref().expect("selector"),
             &deployment
                 .template
                 .metadata
@@ -412,7 +412,7 @@ mod tests {
                 .expect("pod labels")
         ));
         assert!(!crate::bundle_policy::selects(
-            &spec.pod_selector,
+            spec.pod_selector.as_ref().expect("selector"),
             &modelexpress_operator::labels::managed_labels("mx")
         ));
     }

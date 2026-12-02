@@ -4,7 +4,7 @@
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::{
     JSONSchemaProps, JSONSchemaPropsOrArray, JSONSchemaPropsOrBool,
 };
-use kube::{CELSchema, CustomResource};
+use kube::{CustomResource, KubeSchema};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -20,7 +20,7 @@ pub const API_GROUP: &str = "modelexpress.opendatahub.io";
 ///
 /// Validation lives in CEL rules on the schema (enforced at admission by the
 /// apiserver) instead of a webhook, so the operator stays OLMv1-clean.
-#[derive(CustomResource, CELSchema, Clone, Debug, Deserialize, Serialize)]
+#[derive(CustomResource, KubeSchema, Clone, Debug, Deserialize, Serialize)]
 #[kube(
     group = "modelexpress.opendatahub.io",
     version = "v1alpha1",
@@ -39,7 +39,7 @@ pub const API_GROUP: &str = "modelexpress.opendatahub.io";
 // wedges Pending forever (the upstream chart's values-production.yaml ships
 // exactly this bug). ExistingClaim access modes aren't knowable at admission;
 // the controller checks those at reconcile.
-#[cel_validate(rule = Rule::new(
+#[x_kube(validation = Rule::new(
     "self.replicas <= 1 || !has(self.cache) || !has(self.cache.storage) || !has(self.cache.storage.pvc) || (has(self.cache.storage.pvc.spec.accessModes) && self.cache.storage.pvc.spec.accessModes.exists(m, m == 'ReadWriteMany' || m == 'ReadOnlyMany'))"
 ).message("replicas > 1 with a ReadWriteOnce cache PVC deadlocks scheduling; use ReadWriteMany or emptyDir"))]
 pub struct ModelExpressServerSpec {
@@ -47,15 +47,15 @@ pub struct ModelExpressServerSpec {
     /// so a rolling image change cold-starts P2P discovery between old and new
     /// workers. Unset follows the default server image the operator was
     /// started with, and a change to that default rolls the server.
-    #[cel_validate(rule = Rule::new("self != ''").message("image must not be empty"))]
+    #[x_kube(validation = Rule::new("self != ''").message("image must not be empty"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
 
     /// Pull secrets for the server image, for a private or mirrored registry.
     /// Set on the pod spec, so they apply whether the pods run as the
     /// generated ServiceAccount or one named by `serviceAccountName`.
-    #[cel_validate(
-        rule = Rule::new("self.all(secret, secret.name != '')")
+    #[x_kube(
+        validation = Rule::new("self.all(secret, secret.name != '')")
             .message("image pull secret name must not be empty")
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,7 +64,7 @@ pub struct ModelExpressServerSpec {
     /// Replicas are stateless and share no locks; safe to scale as long as the
     /// cache volume is RWX or per-replica.
     #[serde(default = "default_replicas")]
-    #[cel_validate(rule = Rule::new("self >= 0").message("replicas must not be negative"))]
+    #[x_kube(validation = Rule::new("self >= 0").message("replicas must not be negative"))]
     pub replicas: i32,
 
     /// Metadata backend. Upstream has no default (MX_METADATA_BACKEND is
@@ -73,7 +73,7 @@ pub struct ModelExpressServerSpec {
 
     /// gRPC port, MODEL_EXPRESS_SERVER_PORT.
     #[serde(default = "default_port")]
-    #[cel_validate(rule = Rule::new("self > 0 && self < 65536").message("port must be 1-65535"))]
+    #[x_kube(validation = Rule::new("self > 0 && self < 65536").message("port must be 1-65535"))]
     pub port: i32,
 
     /// Logging, MODEL_EXPRESS_LOG_LEVEL / MODEL_EXPRESS_LOG_FORMAT.
@@ -170,7 +170,7 @@ pub struct ModelExpressServerSpec {
 /// is empty, restrictive otherwise. Peers are verbatim networking/v1
 /// NetworkPolicyPeer, so namespaceSelector/podSelector/ipBlock all work.
 /// Enforcement is up to the cluster CNI.
-#[derive(CELSchema, Clone, Debug, Deserialize, Serialize)]
+#[derive(KubeSchema, Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkPolicyConfig {
     /// Sources admitted to the gRPC port and to Istio ambient's HBONE port
@@ -196,7 +196,7 @@ fn default_port() -> i32 {
 }
 
 /// Where source/cache metadata lives. Mirrors MX_METADATA_BACKEND.
-/// CELSchema can't derive on enums, so per-variant validation lives on the
+/// KubeSchema can't derive on enums, so per-variant validation lives on the
 /// inner structs.
 #[derive(JsonSchema, Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -209,18 +209,18 @@ pub enum MetadataBackend {
     Kubernetes {},
 }
 
-#[derive(CELSchema, Clone, Debug, Deserialize, Serialize)]
+#[derive(KubeSchema, Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 // Redis URLs routinely embed credentials (rediss://user:pass@host:6380). A
 // literal url lands in the CR and in the pod template, readable by anyone with
 // get on either, so urlSecret exists for that case.
-#[cel_validate(rule = Rule::new("has(self.url) != has(self.urlSecret)")
+#[x_kube(validation = Rule::new("has(self.url) != has(self.urlSecret)")
     .message("set exactly one of url or urlSecret"))]
 pub struct RedisBackend {
     /// Full connection URL, e.g. redis://host:6379. Use urlSecret instead when
     /// the URL embeds credentials.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cel_validate(rule = Rule::new("self.startsWith('redis://') || self.startsWith('rediss://')")
+    #[x_kube(validation = Rule::new("self.startsWith('redis://') || self.startsWith('rediss://')")
         .message("url must be a redis:// or rediss:// URL"))]
     pub url: Option<String>,
 
@@ -298,7 +298,7 @@ pub struct CacheConfig {
     pub storage: Option<CacheStorage>,
 }
 
-/// CELSchema can't derive on enums, so per-variant validation lives on the
+/// KubeSchema can't derive on enums, so per-variant validation lives on the
 /// inner structs.
 #[derive(JsonSchema, Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -312,30 +312,30 @@ pub enum CacheStorage {
     Pvc(Box<ManagedPvcStorage>),
 }
 
-#[derive(CELSchema, Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(KubeSchema, Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EmptyDirStorage {
     /// Optional cap, e.g. "200Gi". Unbounded when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 24))]
-    #[cel_validate(rule = Rule::new("self.matches('^[0-9]+(\\\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E|m)?$')")
+    #[x_kube(validation = Rule::new("self.matches('^[0-9]+(\\\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E|m)?$')")
         .message("sizeLimit must be a Kubernetes quantity"))]
     pub size_limit: Option<String>,
 }
 
-#[derive(CELSchema, Clone, Debug, Deserialize, Serialize)]
+#[derive(KubeSchema, Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExistingClaimStorage {
-    #[cel_validate(rule = Rule::new("self != ''").message("claimName must not be empty"))]
+    #[x_kube(validation = Rule::new("self != ''").message("claimName must not be empty"))]
     pub claim_name: String,
 }
 
 /// StatefulSet volumeClaimTemplates-style: a full claim spec plus the
 /// metadata the user may set. The claim name is operator-assigned
 /// (`<cr-name>-model-cache`); a name in metadata is not accepted.
-#[derive(CELSchema, Clone, Debug, Deserialize, Serialize)]
+#[derive(KubeSchema, Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[cel_validate(rule = Rule::new(
+#[x_kube(validation = Rule::new(
     "has(self.spec.resources) && has(self.spec.resources.requests) && 'storage' in self.spec.resources.requests"
 ).message("spec.resources.requests.storage is required"))]
 pub struct ManagedPvcStorage {
@@ -361,12 +361,12 @@ pub struct MetadataOverrides {
 /// TokenReview-based caller auth. Enforce needs both audiences and an
 /// allowlist; the upstream chart fails the render on that combination, we
 /// reject it at admission instead.
-#[derive(CELSchema, Clone, Debug, Deserialize, Serialize)]
+#[derive(KubeSchema, Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[cel_validate(rule = Rule::new(
+#[x_kube(validation = Rule::new(
     "!(has(self.mode) && self.mode == 'enforce') || (has(self.tokenAudiences) && size(self.tokenAudiences) > 0 && has(self.allowedServiceAccounts) && size(self.allowedServiceAccounts) > 0)"
 ).message("enforce mode requires tokenAudiences and allowedServiceAccounts"))]
-#[cel_validate(rule = Rule::new(
+#[x_kube(validation = Rule::new(
     "!(has(self.tenantIsolation) && self.tenantIsolation == 'enforce') || (has(self.mode) && self.mode == 'enforce')"
 ).message("tenantIsolation enforce requires mode enforce"))]
 pub struct SecurityConfig {
@@ -394,17 +394,17 @@ pub struct SecurityConfig {
 /// unset take the platform's defaults, or the server's own when there are
 /// none. Kubernetes gRPC probes cannot speak TLS, so the probes switch to TCP
 /// when this is set.
-#[derive(CELSchema, Clone, Debug, Deserialize, Serialize)]
+#[derive(KubeSchema, Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TlsConfig {
     /// Secret holding tls.crt and tls.key, mounted read-only.
-    #[cel_validate(rule = Rule::new("self != ''").message("secretName must not be empty"))]
+    #[x_kube(validation = Rule::new("self != ''").message("secretName must not be empty"))]
     #[schemars(length(max = 253))]
     pub secret_name: String,
     /// MODEL_EXPRESS_TLS_MIN_VERSION, `VersionTLS12` or `TLS1.2` style.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 16))]
-    #[cel_validate(rule = Rule::new("self.matches('^(VersionTLS1[0-3]|TLS1[.][0-3])$')")
+    #[x_kube(validation = Rule::new("self.matches('^(VersionTLS1[0-3]|TLS1[.][0-3])$')")
         .message("minVersion must be VersionTLS10..13 or TLS1.0..1.3"))]
     pub min_version: Option<String>,
     /// MODEL_EXPRESS_TLS_CIPHER_SUITES, OpenSSL names (rendered comma-separated).
@@ -442,15 +442,15 @@ impl AuthMode {
 /// `serviceAccount: "*"` admits every ServiceAccount in the namespace.
 /// maxLength bounds keep the regex rules inside the apiserver's CEL cost
 /// budget; unbounded strings get costed at worst case and rejected.
-#[derive(CELSchema, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(KubeSchema, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceAccountRef {
     #[schemars(length(max = 63))]
-    #[cel_validate(rule = Rule::new("self.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')")
+    #[x_kube(validation = Rule::new("self.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')")
         .message("namespace must be a DNS-1123 label"))]
     pub namespace: String,
     #[schemars(length(max = 253))]
-    #[cel_validate(rule = Rule::new(
+    #[x_kube(validation = Rule::new(
         "self == '*' || self.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$')"
     ).message("serviceAccount must be '*' or a DNS-1123 subdomain"))]
     pub service_account: String,
@@ -458,41 +458,41 @@ pub struct ServiceAccountRef {
 
 /// Reaper timings interact: a heartbeat can only be declared stale after at
 /// least one scan interval, and GC must not fire before staleness.
-#[derive(CELSchema, Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[derive(KubeSchema, Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[cel_validate(rule = Rule::new(
+#[x_kube(validation = Rule::new(
     "!has(self.scanIntervalSecs) || !has(self.heartbeatTimeoutSecs) || self.heartbeatTimeoutSecs > self.scanIntervalSecs"
 ).message("heartbeatTimeoutSecs must be greater than scanIntervalSecs"))]
-#[cel_validate(rule = Rule::new(
+#[x_kube(validation = Rule::new(
     "!has(self.heartbeatTimeoutSecs) || !has(self.gcTimeoutSecs) || self.gcTimeoutSecs >= self.heartbeatTimeoutSecs"
 ).message("gcTimeoutSecs must be at least heartbeatTimeoutSecs"))]
 pub struct ReaperConfig {
     /// MX_REAPER_SCAN_INTERVAL_SECS (upstream default 30).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cel_validate(rule = Rule::new("self > 0").message("scanIntervalSecs must be positive"))]
+    #[x_kube(validation = Rule::new("self > 0").message("scanIntervalSecs must be positive"))]
     pub scan_interval_secs: Option<u32>,
     /// MX_HEARTBEAT_TIMEOUT_SECS (upstream default 90).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cel_validate(rule = Rule::new("self > 0").message("heartbeatTimeoutSecs must be positive"))]
+    #[x_kube(validation = Rule::new("self > 0").message("heartbeatTimeoutSecs must be positive"))]
     pub heartbeat_timeout_secs: Option<u32>,
     /// MX_GC_TIMEOUT_SECS (upstream default 3600).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cel_validate(rule = Rule::new("self > 0").message("gcTimeoutSecs must be positive"))]
+    #[x_kube(validation = Rule::new("self > 0").message("gcTimeoutSecs must be positive"))]
     pub gc_timeout_secs: Option<u32>,
 }
 
 /// Timing overrides for one container probe. Unset fields keep that probe's
 /// operator default.
-#[derive(CELSchema, Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[derive(KubeSchema, Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProbeTimingOverrides {
-    #[cel_validate(rule = Rule::new("self >= 0").message("initialDelaySeconds must not be negative"))]
+    #[x_kube(validation = Rule::new("self >= 0").message("initialDelaySeconds must not be negative"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial_delay_seconds: Option<i32>,
-    #[cel_validate(rule = Rule::new("self > 0").message("periodSeconds must be positive"))]
+    #[x_kube(validation = Rule::new("self > 0").message("periodSeconds must be positive"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub period_seconds: Option<i32>,
-    #[cel_validate(rule = Rule::new("self > 0").message("failureThreshold must be positive"))]
+    #[x_kube(validation = Rule::new("self > 0").message("failureThreshold must be positive"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_threshold: Option<i32>,
 }
@@ -527,12 +527,12 @@ pub struct CredentialsConfig {
 }
 
 /// Same shape as core/v1 SecretKeySelector (which lacks JsonSchema).
-#[derive(CELSchema, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(KubeSchema, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretKeyRef {
-    #[cel_validate(rule = Rule::new("self != ''").message("secret name must not be empty"))]
+    #[x_kube(validation = Rule::new("self != ''").message("secret name must not be empty"))]
     pub name: String,
-    #[cel_validate(rule = Rule::new("self != ''").message("secret key must not be empty"))]
+    #[x_kube(validation = Rule::new("self != ''").message("secret key must not be empty"))]
     pub key: String,
 }
 

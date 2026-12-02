@@ -18,7 +18,7 @@ tls-openssl = [
     "dep:axum-server",
     "axum-server/tls-openssl",
 ]
-tls-rustls = ["kube/rustls-tls", "dep:sha2"]
+tls-rustls = ["kube/rustls-tls", "kube/ring", "dep:sha2"]
 
 [dependencies]
 # unstable-runtime: Controller::owns_stream, needed to feed metadata-only
@@ -35,7 +35,7 @@ axum = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["json"] }
 thiserror = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.18", default-features = false }
 http = { workspace = true }
