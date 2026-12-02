@@ -15,10 +15,9 @@
 
 use futures::StreamExt;
 use kube::Client;
-use kube::api::{Api, ApiResource, DynamicObject, GroupVersionKind};
+use kube::api::{Api, ApiResource, DynamicObject, GroupVersionKind, PartialObjectMeta};
 use kube::runtime::WatchStreamExt;
 use kube::runtime::watcher;
-use kube::runtime::watcher::metadata_watcher;
 use modelexpress_operator::tls::{TlsDefaults, TlsDefaultsError, TlsSettings, TlsUpdates};
 use serde::Deserialize;
 use std::time::Duration;
@@ -322,9 +321,12 @@ impl TlsDefaults for ApiServerTlsDefaults {
                 tracing::info!(
                     "watching apiservers.{API_GROUP}/{CLUSTER_OBJECT} for TLS profile changes"
                 );
-                let api = Api::<DynamicObject>::all_with(client.clone(), &api_resource());
+                let api = Api::<PartialObjectMeta<DynamicObject>>::all_with(
+                    client.clone(),
+                    &api_resource(),
+                );
                 let config = watcher::Config::default().timeout(WATCH_TIMEOUT_SECS);
-                let mut events = metadata_watcher(api, config).touched_objects().boxed();
+                let mut events = watcher(api, config).touched_objects().boxed();
                 // The first pass through has no event to wait for: read now so
                 // the caller starts from what the cluster says.
                 let mut read_now = true;
@@ -374,12 +376,11 @@ mod tests {
     }
 
     fn api_error(code: u16) -> kube::Error {
-        kube::Error::Api(kube::core::ErrorResponse {
-            status: "Failure".to_string(),
-            message: "boom".to_string(),
-            reason: "Boom".to_string(),
-            code,
-        })
+        kube::Error::Api(
+            kube::core::Status::failure("boom", "Boom")
+                .with_code(code)
+                .boxed(),
+        )
     }
 
     #[test]

@@ -22,7 +22,6 @@ use kube::api::{Api, ObjectMeta, PartialObjectMeta, Patch, PatchParams};
 use kube::runtime::WatchStreamExt;
 use kube::runtime::controller::{Action, Controller};
 use kube::runtime::watcher;
-use kube::runtime::watcher::metadata_watcher;
 use kube::{Client, Resource, ResourceExt};
 use std::sync::Arc;
 use std::time::Duration;
@@ -76,14 +75,14 @@ pub async fn run(
     default_server_image: Option<String>,
 ) -> Result<(), kube::Error> {
     let servers = Api::<ModelExpressServer>::all(client.clone());
-    let deployments = Api::<Deployment>::all(client.clone());
-    let services = Api::<Service>::all(client.clone());
-    let pvcs = Api::<PersistentVolumeClaim>::all(client.clone());
+    let deployments = Api::<PartialObjectMeta<Deployment>>::all(client.clone());
+    let services = Api::<PartialObjectMeta<Service>>::all(client.clone());
+    let pvcs = Api::<PartialObjectMeta<PersistentVolumeClaim>>::all(client.clone());
 
-    let netpols = Api::<NetworkPolicy>::all(client.clone());
-    let sas = Api::<ServiceAccount>::all(client.clone());
-    let roles = Api::<Role>::all(client.clone());
-    let bindings = Api::<RoleBinding>::all(client.clone());
+    let netpols = Api::<PartialObjectMeta<NetworkPolicy>>::all(client.clone());
+    let sas = Api::<PartialObjectMeta<ServiceAccount>>::all(client.clone());
+    let roles = Api::<PartialObjectMeta<Role>>::all(client.clone());
+    let bindings = Api::<PartialObjectMeta<RoleBinding>>::all(client.clone());
 
     // Unfiltered these cache every object of their kind in the cluster, and
     // ServiceAccounts and RoleBindings run to thousands in a real one.
@@ -132,7 +131,7 @@ pub async fn run(
 /// Owned objects are only read for their ownerReferences, so the spec and
 /// status a full watch would cache are dead weight.
 fn owned_meta<K>(
-    api: Api<K>,
+    api: Api<PartialObjectMeta<K>>,
     config: watcher::Config,
 ) -> impl futures::Stream<Item = Result<PartialObjectMeta<K>, watcher::Error>> + Send
 where
@@ -143,7 +142,7 @@ where
         + Send
         + 'static,
 {
-    metadata_watcher(api, config).touched_objects()
+    watcher(api, config).touched_objects()
 }
 
 async fn reconcile(cr: Arc<ModelExpressServer>, ctx: Arc<Ctx>) -> Result<Action, Error> {
@@ -559,7 +558,7 @@ fn condition(
         Some(prev) if prev.status == status && prev.reason == reason && prev.message == message => {
             prev.last_transition_time.clone()
         }
-        _ => k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(chrono::Utc::now()),
+        _ => k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(jiff::Timestamp::now()),
     };
 
     Condition {
@@ -663,6 +662,7 @@ fn error_policy(_cr: Arc<ModelExpressServer>, err: &Error, _ctx: Arc<Ctx>) -> Ac
 mod tests {
     use crate::controller::*;
     use crate::crd::{MetadataBackend, ModelExpressServerSpec, RedisBackend};
+    use jiff::{SignedDuration, Timestamp};
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::{OwnerReference, Time};
 
     fn server(status: Option<ModelExpressServerStatus>) -> ModelExpressServer {
@@ -700,7 +700,7 @@ mod tests {
         cr
     }
 
-    fn stamped(at: chrono::DateTime<chrono::Utc>, status: &str, reason: &str) -> Condition {
+    fn stamped(at: Timestamp, status: &str, reason: &str) -> Condition {
         Condition {
             type_: READY_CONDITION.to_string(),
             status: status.to_string(),
@@ -785,7 +785,7 @@ mod tests {
 
     #[test]
     fn unchanged_condition_keeps_its_transition_time() {
-        let earlier = chrono::Utc::now() - chrono::Duration::hours(3);
+        let earlier = Timestamp::now() - SignedDuration::from_hours(3);
         let cr = server(with_ready(stamped(earlier, "True", "Applied")));
         let next = condition(&cr, READY_CONDITION, "True", "Applied", "resources applied");
         assert_eq!(
@@ -797,7 +797,7 @@ mod tests {
 
     #[test]
     fn flipping_status_restamps_transition_time() {
-        let earlier = chrono::Utc::now() - chrono::Duration::hours(3);
+        let earlier = Timestamp::now() - SignedDuration::from_hours(3);
         let cr = server(with_ready(stamped(earlier, "True", "Applied")));
         let next = condition(
             &cr,
@@ -811,7 +811,7 @@ mod tests {
 
     #[test]
     fn same_status_but_new_reason_restamps() {
-        let earlier = chrono::Utc::now() - chrono::Duration::hours(3);
+        let earlier = Timestamp::now() - SignedDuration::from_hours(3);
         let cr = server(with_ready(stamped(earlier, "False", "CacheClaimMissing")));
         let next = condition(
             &cr,
@@ -825,7 +825,7 @@ mod tests {
 
     #[test]
     fn same_status_and_reason_but_new_message_restamps() {
-        let earlier = chrono::Utc::now() - chrono::Duration::hours(3);
+        let earlier = Timestamp::now() - SignedDuration::from_hours(3);
         let cr = server(with_ready(stamped(earlier, "False", "ApplyFailed")));
         let next = condition(
             &cr,
@@ -839,7 +839,7 @@ mod tests {
 
     #[test]
     fn first_reconcile_stamps_a_fresh_time() {
-        let before = chrono::Utc::now();
+        let before = Timestamp::now();
         let cr = server(None);
         let next = condition(&cr, READY_CONDITION, "True", "Applied", "resources applied");
         assert!(next.last_transition_time.0 >= before);
@@ -849,10 +849,10 @@ mod tests {
 
     #[test]
     fn a_foreign_condition_type_does_not_supply_the_timestamp() {
-        let earlier = chrono::Utc::now() - chrono::Duration::hours(3);
+        let earlier = Timestamp::now() - SignedDuration::from_hours(3);
         let mut other = stamped(earlier, "True", "Applied");
         other.type_ = "Degraded".to_string();
-        let before = chrono::Utc::now();
+        let before = Timestamp::now();
         let cr = server(with_ready(other));
         let next = condition(&cr, READY_CONDITION, "True", "Applied", "resources applied");
         assert!(next.last_transition_time.0 >= before);
@@ -969,7 +969,7 @@ mod tests {
 
     #[test]
     fn a_failed_apply_reports_only_ready() {
-        let earlier = chrono::Utc::now() - chrono::Duration::hours(3);
+        let earlier = Timestamp::now() - SignedDuration::from_hours(3);
         let mut cr = server(with_ready(stamped(earlier, "True", "Applied")));
         cr.metadata.generation = Some(2);
         let status = status_for(&cr, "ns", "mx", &Err(Error::ServerImageUnset));
@@ -988,8 +988,8 @@ mod tests {
 
     #[test]
     fn network_policy_condition_keeps_its_own_transition_time() {
-        let ready_at = chrono::Utc::now() - chrono::Duration::hours(3);
-        let netpol_at = chrono::Utc::now() - chrono::Duration::hours(9);
+        let ready_at = Timestamp::now() - SignedDuration::from_hours(3);
+        let netpol_at = Timestamp::now() - SignedDuration::from_hours(9);
         let mut previous = status_for(
             &server(None),
             "ns",

@@ -163,10 +163,11 @@ fn policy_types(policy: &NetworkPolicy) -> Vec<&str> {
 
 fn governs(policy: &NetworkPolicy, deployment: &Deployment) -> bool {
     policy.metadata.namespace == deployment.metadata.namespace
-        && policy
-            .spec
-            .as_ref()
-            .is_some_and(|spec| selects(&spec.pod_selector, &pod_labels(deployment)))
+        && policy.spec.as_ref().is_some_and(|spec| {
+            spec.pod_selector
+                .as_ref()
+                .is_none_or(|selector| selects(selector, &pod_labels(deployment)))
+        })
 }
 
 fn protocol(protocol: Option<&String>) -> &str {
@@ -233,7 +234,7 @@ fn policy_violations(policy: &NetworkPolicy, bundle: &Bundle) -> Vec<String> {
         flag("has no spec".to_string());
         return out;
     };
-    if is_empty(&spec.pod_selector) {
+    if spec.pod_selector.as_ref().is_none_or(is_empty) {
         flag("an empty podSelector selects every pod in the namespace".to_string());
     }
     let types = policy_types(policy);
@@ -621,7 +622,7 @@ mod tests {
     #[test]
     fn empty_pod_selector_is_rejected() {
         let bundle = with_policy(|policy| {
-            policy.spec.as_mut().expect("spec").pod_selector = LabelSelector::default();
+            policy.spec.as_mut().expect("spec").pod_selector = Some(LabelSelector::default());
         });
         assert_flags(&bundle, "an empty podSelector");
     }
@@ -629,7 +630,7 @@ mod tests {
     #[test]
     fn selector_that_misses_the_operator_pods_is_rejected() {
         let bundle = with_policy(|policy| {
-            policy.spec.as_mut().expect("spec").pod_selector = LabelSelector {
+            policy.spec.as_mut().expect("spec").pod_selector = Some(LabelSelector {
                 match_labels: Some(
                     [(
                         "app.kubernetes.io/name".into(),
@@ -638,7 +639,7 @@ mod tests {
                     .into(),
                 ),
                 ..LabelSelector::default()
-            };
+            });
         });
         assert_flags(&bundle, "selects no operator workload");
     }

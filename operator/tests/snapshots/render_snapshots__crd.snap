@@ -9,7 +9,6 @@ metadata:
 spec:
   group: modelexpress.opendatahub.io
   names:
-    categories: []
     kind: ModelExpressServer
     plural: modelexpressservers
     shortNames:
@@ -33,10 +32,10 @@ spec:
           description: "Auto-generated derived type for ModelExpressServerSpec via `CustomResource`"
           properties:
             spec:
-              description: "Desired state of a ModelExpress metadata coordinator deployment.\n\nValidation lives in CEL rules on the schema (enforced at admission by the apiserver) instead of a webhook, so the operator stays OLMv1-clean."
+              description: "Desired state of a ModelExpress metadata coordinator deployment.\n\nValidation lives in CEL rules on the schema (enforced at admission by the\napiserver) instead of a webhook, so the operator stays OLMv1-clean."
               properties:
                 affinity:
-                  description: "Node and pod affinity rules for the server pods, for placement that `nodeSelector` cannot express."
+                  description: "Node and pod affinity rules for the server pods, for placement that\n`nodeSelector` cannot express."
                   nullable: true
                   properties:
                     nodeAffinity:
@@ -542,7 +541,7 @@ spec:
                   nullable: true
                   properties:
                     directory:
-                      description: "MODEL_EXPRESS_CACHE_DIRECTORY, also the volume mount path. Defaults to /var/cache/modelexpress; the operator always sets the env var so the server never falls back to a HOME it cannot write."
+                      description: "MODEL_EXPRESS_CACHE_DIRECTORY, also the volume mount path. Defaults to\n/var/cache/modelexpress; the operator always sets the env var so the\nserver never falls back to a HOME it cannot write."
                       nullable: true
                       type: string
                     evictionEnabled:
@@ -550,7 +549,7 @@ spec:
                       nullable: true
                       type: boolean
                     storage:
-                      description: "What backs the cache mount. Defaults to an emptyDir (models re-download after a pod restart, but any replica count works)."
+                      description: "What backs the cache mount. Defaults to an emptyDir (models re-download\nafter a pod restart, but any replica count works)."
                       nullable: true
                       oneOf:
                         - required:
@@ -572,7 +571,6 @@ spec:
                                 - message: sizeLimit must be a Kubernetes quantity
                                   rule: "self.matches('^[0-9]+(\\\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E|m)?$')"
                           type: object
-                          x-kubernetes-validations: []
                         existingClaim:
                           description: A PVC the user manages; the operator only mounts it.
                           properties:
@@ -584,9 +582,8 @@ spec:
                           required:
                             - claimName
                           type: object
-                          x-kubernetes-validations: []
                         pvc:
-                          description: "A PVC the operator creates and owns, named `<cr-name>-model-cache`. Boxed: the embedded claim spec dwarfs the other variants."
+                          description: "A PVC the operator creates and owns, named `<cr-name>-model-cache`.\nBoxed: the embedded claim spec dwarfs the other variants."
                           properties:
                             metadata:
                               description: Labels and annotations applied to the claim.
@@ -604,7 +601,7 @@ spec:
                                   type: object
                               type: object
                             spec:
-                              description: "Verbatim PVC spec. accessModes defaults to ReadWriteOnce, which the spec-level rule rejects for replicas > 1. Quantity strings are only validated by the apiserver at claim creation; a bad size shows up as a status condition, not an admission error."
+                              description: "Verbatim PVC spec. accessModes defaults to ReadWriteOnce, which the\nspec-level rule rejects for replicas > 1. Quantity strings are only\nvalidated by the apiserver at claim creation; a bad size shows up as a\nstatus condition, not an admission error."
                               properties:
                                 accessModes:
                                   description: "accessModes contains the desired access modes the volume should have. More info: https://kubernetes.io/docs/concepts/storage/persistent-volumes#access-modes-1"
@@ -737,7 +734,6 @@ spec:
                         - key
                         - name
                       type: object
-                      x-kubernetes-validations: []
                     ngcApiKeySecret:
                       description: "Secret holding the NGC API key, injected as NGC_API_KEY."
                       nullable: true
@@ -756,17 +752,16 @@ spec:
                         - key
                         - name
                       type: object
-                      x-kubernetes-validations: []
                   type: object
                 image:
-                  description: "Server image ref. The tag pins the mx version; mx_source_id embeds it, so a rolling image change cold-starts P2P discovery between old and new workers. Unset follows the default server image the operator was started with, and a change to that default rolls the server."
+                  description: "Server image ref. The tag pins the mx version; mx_source_id embeds it,\nso a rolling image change cold-starts P2P discovery between old and new\nworkers. Unset follows the default server image the operator was\nstarted with, and a change to that default rolls the server."
                   nullable: true
                   type: string
                   x-kubernetes-validations:
                     - message: image must not be empty
                       rule: "self != ''"
                 imagePullSecrets:
-                  description: "Pull secrets for the server image, for a private or mirrored registry. Set on the pod spec, so they apply whether the pods run as the generated ServiceAccount or one named by `serviceAccountName`."
+                  description: "Pull secrets for the server image, for a private or mirrored registry.\nSet on the pod spec, so they apply whether the pods run as the\ngenerated ServiceAccount or one named by `serviceAccountName`."
                   items:
                     description: LocalObjectReference contains enough information to let you locate the referenced object inside the same namespace.
                     properties:
@@ -791,6 +786,7 @@ spec:
                         - json
                         - pretty
                         - compact
+                        - ~
                       nullable: true
                       type: string
                     level:
@@ -801,11 +797,12 @@ spec:
                         - info
                         - warn
                         - error
+                        - ~
                       nullable: true
                       type: string
                   type: object
                 metadataBackend:
-                  description: "Metadata backend. Upstream has no default (MX_METADATA_BACKEND is mandatory), so it is required here too."
+                  description: "Metadata backend. Upstream has no default (MX_METADATA_BACKEND is\nmandatory), so it is required here too."
                   oneOf:
                     - required:
                         - redis
@@ -813,20 +810,20 @@ spec:
                         - kubernetes
                   properties:
                     kubernetes:
-                      description: "CRD-backed storage in the server's own namespace. Requires the ModelMetadata/ModelCacheEntry CRDs and namespace RBAC. The namespace comes from the downward API (POD_NAMESPACE)."
+                      description: "CRD-backed storage in the server's own namespace. Requires the\nModelMetadata/ModelCacheEntry CRDs and namespace RBAC. The namespace\ncomes from the downward API (POD_NAMESPACE)."
                       type: object
                     redis:
                       description: External Redis via REDIS_URL.
                       properties:
                         url:
-                          description: "Full connection URL, e.g. redis://host:6379. Use urlSecret instead when the URL embeds credentials."
+                          description: "Full connection URL, e.g. redis://host:6379. Use urlSecret instead when\nthe URL embeds credentials."
                           nullable: true
                           type: string
                           x-kubernetes-validations:
                             - message: "url must be a redis:// or rediss:// URL"
                               rule: "self.startsWith('redis://') || self.startsWith('rediss://')"
                         urlSecret:
-                          description: "Secret holding the connection URL, rendered as a secretKeyRef so the credentials never enter the CR."
+                          description: "Secret holding the connection URL, rendered as a secretKeyRef so the\ncredentials never enter the CR."
                           nullable: true
                           properties:
                             key:
@@ -843,18 +840,17 @@ spec:
                             - key
                             - name
                           type: object
-                          x-kubernetes-validations: []
                       type: object
                       x-kubernetes-validations:
                         - message: set exactly one of url or urlSecret
                           rule: has(self.url) != has(self.urlSecret)
                   type: object
                 networkPolicy:
-                  description: "Profile of the NetworkPolicy the operator always applies to the server pods. Unset or with an empty allowFrom (compatibility profile), the gRPC port, Istio ambient's HBONE port 15008 and the metrics port 9401 admit any source. With allowFrom (restrictive profile), gRPC and 15008 admit only allowFrom and the metrics port only monitoringFrom. Governs the metadata plane only; worker-to-worker RDMA never crosses the CNI."
+                  description: "Profile of the NetworkPolicy the operator always applies to the server\npods. Unset or with an empty allowFrom (compatibility profile), the gRPC\nport, Istio ambient's HBONE port 15008 and the metrics port 9401 admit\nany source. With allowFrom (restrictive profile), gRPC and 15008 admit\nonly allowFrom and the metrics port only monitoringFrom. Governs the\nmetadata plane only; worker-to-worker RDMA never crosses the CNI."
                   nullable: true
                   properties:
                     allowFrom:
-                      description: "Sources admitted to the gRPC port and to Istio ambient's HBONE port 15008. Empty admits any source (compatibility profile); non-empty admits only these (restrictive profile)."
+                      description: "Sources admitted to the gRPC port and to Istio ambient's HBONE port\n15008. Empty admits any source (compatibility profile); non-empty\nadmits only these (restrictive profile)."
                       items:
                         description: NetworkPolicyPeer describes a peer to allow traffic to/from. Only certain combinations of fields are allowed
                         properties:
@@ -936,7 +932,7 @@ spec:
                       maxItems: 32
                       type: array
                     monitoringFrom:
-                      description: "Sources admitted to the metrics port in the restrictive profile. Defaults to openshift-monitoring, openshift-user-workload-monitoring and redhat-ods-monitoring."
+                      description: "Sources admitted to the metrics port in the restrictive profile.\nDefaults to openshift-monitoring, openshift-user-workload-monitoring\nand redhat-ods-monitoring."
                       items:
                         description: NetworkPolicyPeer describes a peer to allow traffic to/from. Only certain combinations of fields are allowed
                         properties:
@@ -1018,15 +1014,14 @@ spec:
                       maxItems: 32
                       type: array
                   type: object
-                  x-kubernetes-validations: []
                 nodeSelector:
                   additionalProperties:
                     type: string
-                  description: "Node labels the server pods must match. Required on clusters whose nodes are not interchangeable, e.g. a mixed-architecture cluster where `spec.image` only runs on one of them."
+                  description: "Node labels the server pods must match. Required on clusters whose\nnodes are not interchangeable, e.g. a mixed-architecture cluster where\n`spec.image` only runs on one of them."
                   nullable: true
                   type: object
                 podMetadata:
-                  description: "Extra labels/annotations for the server pods. The escape hatch for mesh sidecar injection, ambient enrollment, scrape annotations, etc. Operator-owned selector labels win on conflict."
+                  description: "Extra labels/annotations for the server pods. The escape hatch for\nmesh sidecar injection, ambient enrollment, scrape annotations, etc.\nOperator-owned selector labels win on conflict."
                   nullable: true
                   properties:
                     annotations:
@@ -1041,7 +1036,7 @@ spec:
                       type: object
                   type: object
                 podSecurityContext:
-                  description: "Pod-level securityContext for the server pods. What is set here wins; runAsNonRoot and a RuntimeDefault seccompProfile are filled in when left unset.\n\nOpenShift assigns runAsUser and fsGroup from the namespace range, so leaving this unset is correct there. Elsewhere a server image with no USER of its own needs runAsUser set here, plus fsGroup for the cache mount to be writable."
+                  description: "Pod-level securityContext for the server pods. What is set here wins;\nrunAsNonRoot and a RuntimeDefault seccompProfile are filled in when\nleft unset.\n\nOpenShift assigns runAsUser and fsGroup from the namespace range, so\nleaving this unset is correct there. Elsewhere a server image with no\nUSER of its own needs runAsUser set here, plus fsGroup for the cache\nmount to be writable."
                   nullable: true
                   properties:
                     appArmorProfile:
@@ -1074,6 +1069,9 @@ spec:
                       description: "The UID to run the entrypoint of the container process. Defaults to user specified in image metadata if unspecified. May also be set in SecurityContext.  If set in both SecurityContext and PodSecurityContext, the value specified in SecurityContext takes precedence for that container. Note that this field cannot be set when spec.os.name is windows."
                       format: int64
                       type: integer
+                    seLinuxChangePolicy:
+                      description: "seLinuxChangePolicy defines how the container's SELinux label is applied to all volumes used by the Pod. It has no effect on nodes that do not support SELinux or to volumes does not support SELinux. Valid values are \"MountOption\" and \"Recursive\".\n\n\"Recursive\" means relabeling of all files on all Pod volumes by the container runtime. This may be slow for large volumes, but allows mixing privileged and unprivileged Pods sharing the same volume on the same node.\n\n\"MountOption\" mounts all eligible Pod volumes with `-o context` mount option. This requires all Pods that share the same volume to use the same SELinux label. It is not possible to share the same volume among privileged and unprivileged Pods. Eligible volumes are in-tree FibreChannel and iSCSI volumes, and all CSI volumes whose CSI driver announces SELinux support by setting spec.seLinuxMount: true in their CSIDriver instance. Other volumes are always re-labelled recursively. \"MountOption\" value is allowed only when SELinuxMount feature gate is enabled.\n\nIf not specified and SELinuxMount feature gate is enabled, \"MountOption\" is used. If not specified and SELinuxMount feature gate is disabled, \"MountOption\" is used for ReadWriteOncePod volumes and \"Recursive\" for all other volumes.\n\nThis field affects only Pods that have SELinux label set, either in PodSecurityContext or in SecurityContext of all containers.\n\nAll Pods that use the same volume should use the same seLinuxChangePolicy, otherwise some pods can get stuck in ContainerCreating state. Note that this field cannot be set when spec.os.name is windows."
+                      type: string
                     seLinuxOptions:
                       description: "The SELinux context to be applied to all containers. If unspecified, the container runtime will allocate a random SELinux context for each container.  May also be set in SecurityContext.  If set in both SecurityContext and PodSecurityContext, the value specified in SecurityContext takes precedence for that container. Note that this field cannot be set when spec.os.name is windows."
                       properties:
@@ -1153,7 +1151,7 @@ spec:
                     - message: port must be 1-65535
                       rule: self > 0 && self < 65536
                 probes:
-                  description: Container probe timings. A startup probe is always rendered so a slow cold start suspends liveness instead of restart-looping the pod; overrides here replace only the timings that are set.
+                  description: "Container probe timings. A startup probe is always rendered so a slow\ncold start suspends liveness instead of restart-looping the pod;\noverrides here replace only the timings that are set."
                   nullable: true
                   properties:
                     liveness:
@@ -1182,7 +1180,6 @@ spec:
                             - message: periodSeconds must be positive
                               rule: self > 0
                       type: object
-                      x-kubernetes-validations: []
                     readiness:
                       description: "Readiness probe. Defaults: 5s initial delay, 10s period."
                       nullable: true
@@ -1209,9 +1206,8 @@ spec:
                             - message: periodSeconds must be positive
                               rule: self > 0
                       type: object
-                      x-kubernetes-validations: []
                     startup:
-                      description: "Startup probe. Defaults: 5s initial delay, 10s period, 30 failures (~5 minutes of startup budget)."
+                      description: "Startup probe. Defaults: 5s initial delay, 10s period, 30 failures\n(~5 minutes of startup budget)."
                       nullable: true
                       properties:
                         failureThreshold:
@@ -1236,7 +1232,6 @@ spec:
                             - message: periodSeconds must be positive
                               rule: self > 0
                       type: object
-                      x-kubernetes-validations: []
                   type: object
                 reaper:
                   description: "Stale-worker reaper timings, MX_REAPER_* / MX_HEARTBEAT_* / MX_GC_*."
@@ -1277,14 +1272,14 @@ spec:
                       rule: "!has(self.heartbeatTimeoutSecs) || !has(self.gcTimeoutSecs) || self.gcTimeoutSecs >= self.heartbeatTimeoutSecs"
                 replicas:
                   default: 1
-                  description: Replicas are stateless and share no locks; safe to scale as long as the cache volume is RWX or per-replica.
+                  description: "Replicas are stateless and share no locks; safe to scale as long as the\ncache volume is RWX or per-replica."
                   format: int32
                   type: integer
                   x-kubernetes-validations:
                     - message: replicas must not be negative
                       rule: self >= 0
                 resources:
-                  description: "Compute resources for the server container. Defaults to modest requests and no limits; unset entirely would put the pod in BestEffort, first to be evicted under node pressure, which is a poor default for something holding a model cache."
+                  description: "Compute resources for the server container. Defaults to modest\nrequests and no limits; unset entirely would put the pod in BestEffort,\nfirst to be evicted under node pressure, which is a poor default for\nsomething holding a model cache."
                   nullable: true
                   properties:
                     claims:
@@ -1322,7 +1317,7 @@ spec:
                     allowedServiceAccounts:
                       description: "MODEL_EXPRESS_SECURITY_ALLOWED_SERVICE_ACCOUNTS (rendered `ns:sa,...`)."
                       items:
-                        description: "An allowed caller, rendered as `<namespace>:<serviceAccount>`. `serviceAccount: \"*\"` admits every ServiceAccount in the namespace. maxLength bounds keep the regex rules inside the apiserver's CEL cost budget; unbounded strings get costed at worst case and rejected."
+                        description: "An allowed caller, rendered as `<namespace>:<serviceAccount>`.\n`serviceAccount: \"*\"` admits every ServiceAccount in the namespace.\nmaxLength bounds keep the regex rules inside the apiserver's CEL cost\nbudget; unbounded strings get costed at worst case and rejected."
                         properties:
                           namespace:
                             maxLength: 63
@@ -1340,7 +1335,6 @@ spec:
                           - namespace
                           - serviceAccount
                         type: object
-                        x-kubernetes-validations: []
                       maxItems: 256
                       type: array
                     cacheTtlSecs:
@@ -1358,7 +1352,7 @@ spec:
                       type: string
                     tenantIsolation:
                       default: disabled
-                      description: "MODEL_EXPRESS_SECURITY_TENANT_ISOLATION. Scopes P2P sources to the caller's verified namespace; requires `mode: enforce`."
+                      description: "MODEL_EXPRESS_SECURITY_TENANT_ISOLATION. Scopes P2P sources to the\ncaller's verified namespace; requires `mode: enforce`."
                       enum:
                         - disabled
                         - enforce
@@ -1376,12 +1370,12 @@ spec:
                     - message: tenantIsolation enforce requires mode enforce
                       rule: "!(has(self.tenantIsolation) && self.tenantIsolation == 'enforce') || (has(self.mode) && self.mode == 'enforce')"
                 serviceAccountName:
-                  description: "Run the server as an existing ServiceAccount instead of the generated `<cr-name>-server`. Binding the metadata Role to it becomes your job."
+                  description: "Run the server as an existing ServiceAccount instead of the generated\n`<cr-name>-server`. Binding the metadata Role to it becomes your job."
                   maxLength: 253
                   nullable: true
                   type: string
                 serviceMetadata:
-                  description: "Extra labels/annotations for the Service, e.g. a certificate issuer's annotation for tls.secretName. Operator-owned labels win on conflict."
+                  description: "Extra labels/annotations for the Service, e.g. a certificate issuer's\nannotation for tls.secretName. Operator-owned labels win on conflict."
                   nullable: true
                   properties:
                     annotations:
@@ -1406,7 +1400,7 @@ spec:
                       maxItems: 64
                       type: array
                     groups:
-                      description: "MODEL_EXPRESS_TLS_GROUPS, key exchange groups in preference order (rendered comma-separated)."
+                      description: "MODEL_EXPRESS_TLS_GROUPS, key exchange groups in preference order\n(rendered comma-separated)."
                       items:
                         type: string
                       maxItems: 16
@@ -1429,7 +1423,6 @@ spec:
                   required:
                     - secretName
                   type: object
-                  x-kubernetes-validations: []
                 tolerations:
                   description: Taints the server pods tolerate.
                   items:
@@ -1464,7 +1457,7 @@ spec:
               nullable: true
               properties:
                 conditions:
-                  description: "Standard conditions. Ready reports whether the server's resources were applied, NetworkPolicyReady whether its NetworkPolicy was."
+                  description: "Standard conditions. Ready reports whether the server's resources were\napplied, NetworkPolicyReady whether its NetworkPolicy was."
                   items:
                     description: Condition contains details for one aspect of the current state of this API Resource.
                     properties:
@@ -1497,7 +1490,7 @@ spec:
                     type: object
                   type: array
                 endpoint:
-                  description: "gRPC endpoint clients should set MODEL_EXPRESS_ENDPOINT to, as `http://host:port`, or `https://host:port` when spec.tls is set."
+                  description: "gRPC endpoint clients should set MODEL_EXPRESS_ENDPOINT to, as\n`http://host:port`, or `https://host:port` when spec.tls is set."
                   nullable: true
                   type: string
                 observedGeneration:

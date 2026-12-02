@@ -262,10 +262,10 @@ fn build_network_policy(cr_name: &str, spec: &ModelExpressServerSpec) -> Network
             ..ObjectMeta::default()
         },
         spec: Some(NetworkPolicySpec {
-            pod_selector: LabelSelector {
+            pod_selector: Some(LabelSelector {
                 match_labels: Some(selector_labels(cr_name)),
                 ..LabelSelector::default()
-            },
+            }),
             policy_types: Some(vec!["Ingress".to_string(), "Egress".to_string()]),
             ingress: Some(ingress),
             egress: Some(vec![NetworkPolicyEgressRule::default()]),
