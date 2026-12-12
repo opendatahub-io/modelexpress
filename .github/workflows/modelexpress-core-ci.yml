@@ -508,6 +508,13 @@ jobs:
           p2p::service::tests::redis_publish_cannot_take_another_namespaces_worker \
           -- --ignored --exact --test-threads=1
 
+    - name: Run fan-out Redis backend tests
+      env:
+        MX_TEST_REDIS_URL: redis://localhost:${{ job.services.redis.ports['6379'] }}
+      run: |
+        cargo test -p modelexpress-server --lib \
+          fanout:: -- --ignored --test-threads=1
+
     - name: Run Refit service Redis integration tests
       env:
         REDIS_URL: redis://localhost:${{ job.services.redis.ports['6379'] }}
@@ -644,6 +651,8 @@ jobs:
         cargo llvm-cov --all-features -p modelexpress-server --lib --no-report -- \
           p2p::service::tests::redis_publish_cannot_take_another_namespaces_worker \
           --ignored --exact --test-threads=1
+        cargo llvm-cov --all-features -p modelexpress-server --lib --no-report -- \
+          fanout:: --ignored --test-threads=1
         cargo llvm-cov --all-features -p model-express-workspace-tests \
           --test refit_service_redis --no-report -- --include-ignored
         cargo llvm-cov report --lcov --output-path lcov.info

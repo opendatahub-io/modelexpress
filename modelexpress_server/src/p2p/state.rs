@@ -557,6 +557,7 @@ mod tests {
                     accelerator: String::new(),
                     source_load: None,
                     topology: Default::default(),
+                    replica_key: String::new(),
                     artifact_source: None,
                 },
                 WorkerRecord {
@@ -578,6 +579,7 @@ mod tests {
                     accelerator: String::new(),
                     source_load: None,
                     topology: Default::default(),
+                    replica_key: String::new(),
                     artifact_source: None,
                 },
             ],
@@ -736,6 +738,7 @@ mod tests {
                     accelerator: "cuda".to_string(),
                     source_load: None,
                     topology: Default::default(),
+                    replica_key: String::new(),
                     training_step: None,
                     layout_signature: None,
                     owner_namespace: None,
