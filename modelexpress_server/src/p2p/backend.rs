@@ -712,6 +712,7 @@ mod tests {
                     "",
                     "",
                     "",
+                    None,
                 )
                 .await
                 .expect("publish");
