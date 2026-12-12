@@ -389,7 +389,10 @@ does not: CUDA uses the classic-`cudaMalloc` pool in
 `modelexpress_rl/refit/reshard/cuda_pool.py` because its caching allocator under
 `expandable_segments:True` can return VMM ranges that register successfully but
 fail during RDMA WRITE when `nvidia_peermem` cannot pin the underlying pages (that
-module's docstring records the exact failure signature). XPU uses its normal
+module's docstring records the exact failure signature). A CUDA pool scope
+applies to one device, so callers pass the device the buffers are allocated on;
+without it the scope covers only the current device, and an allocation on any
+other device silently comes from the default caching allocator. XPU uses its normal
 allocator because no equivalent hazard is known or has been observed on XPU.
 Successful XPU registration does not prove the WRITE-time hazard absent, so ruling
 it out would take a real RDMA write into an XPU buffer allocated under an
@@ -1805,3 +1808,13 @@ run ID, namespace, GitHub run ID/attempt and image/environment settings. Rerunni
 the whole GitHub workflow uses a new attempt and does not recover an older retained
 namespace. Never delete the shared model prefix or bucket. Every fresh run
 has isolated server/Redis state and empty worker volumes.
+
+`inference/prefetch.py` provides optional discovery for the shared stage worker;
+it has no separate subprocess or control-plane connection. Idle workers check
+explicit commands before polling, and the cache owner stages registered targets
+through the existing generator client. S3 speculation uses the same canonical
+checkpoint preparer before registration. Adoption also renames the prepared target
+in the preserved-base record, so a sibling request can restore the still-serving
+base before activation. Preparation, install and cache-head locks
+protect the served base; a background target never advances again before activation.
+The shared stage-process supervisor handles startup, replacement, and shutdown.
