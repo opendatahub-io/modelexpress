@@ -756,7 +756,7 @@ flowchart LR
 - A strategy that fails mid-reload, or an RDMA candidate that does, is not followed by `reinit_for_retry`: the engine retains the model it passed in, so the next strategy or candidate overwrites that same model in full. Abort does not restore the old weights. The caller must keep inference paused until a complete reload succeeds, including when every strategy fails.
 ### SGLang Refit Integration
 
-SGLang obtains its rank-local S3 refit client through the public factory:
+SGLang obtains its rank-local refit client through the public factory:
 
 ```python
 from modelexpress_rl.inference.engines.sglang import get_modelexpress_generator
@@ -765,11 +765,12 @@ generator = get_modelexpress_generator(model_runner)
 ```
 
 The factory reads `model_runner.server_args.modelexpress_config` as JSON or a
-dictionary, resolves the local seed checkpoint when no seed path is supplied,
-and reuses the client cached on `model_runner.modelexpress_generator`. Connection
-settings use `object_storage_endpoint_url` and `object_storage_region_name`,
-matching the vLLM integration. SGLang owns update coordination and closes the
-cached client during scheduler shutdown.
+dictionary and caches the client on `model_runner.modelexpress_generator`.
+With `weight_source=TRAINER`, each rank pulls packed weights from trainer
+buffers over NIXL. The default `OBJECT_STORAGE` path resolves the seed
+checkpoint locally when needed and uses `object_storage_endpoint_url` and
+`object_storage_region_name` for S3. SGLang coordinates updates and closes
+the cached client during scheduler shutdown.
 
 ### RL generator installation
 
@@ -1098,6 +1099,21 @@ Before preparing the target, `RdmaStrategy` checks that the source manifest's `a
 
 During transfer, `ManifestMismatchError` is raised if source and target tensor names or sizes don't match (a likely symptom of a rolling update where pods run different image versions). The receive path converts it, like any receive failure, into a `SourceTransferError`. Before trying the next ranked source, `RdmaStrategy` clears its NIXL state and uses the engine adapter to replace a possibly mutated model with a fresh instance. If the final transfer fails after mutation, the outer strategy chain performs the same cleanup before falling through to the next strategy.
 
+A timed-out model READ retains its requests, prepared descriptors, destination
+tensors and source lease until completion or confirmed non-submission permits
+release. `PROC` and unknown request states block receiver teardown and fallback.
+NIXL 0.10.1 latches `ERR`, so it cannot subsequently report `DONE`; an aggregate
+error can coexist with unfinished UCX writes. Status queries can also raise a
+backend exception instead of returning `ERR`, which blocks cleanup as well.
+An errored READ deliberately keeps its resources until process exit and aborts
+loading. Explicit shutdown propagates cleanup failures to block fallback.
+The `atexit` callback logs a warning if a READ still prevents cleanup.
+Neither process-exit cleanup nor `release_xfer_handle()` proves writes have stopped.
+Completed requests follow the normal recovery path; failure to release their
+source lease is logged and does not block local cleanup. Only the lease owned by
+the pending READ is retained. This adds no cancellation or wait period and does
+not change the separate refit or artifact paths.
+
 After loading by any strategy, the worker starts a `PublisherThread` that owns initial publication retry and then periodically sends `UpdateStatus(READY)` to keep `updated_at` fresh. On clean shutdown, the publisher sends `UpdateStatus(STALE)` via an `atexit` handler. Metadata publish failures are logged and retried in the publisher thread instead of crashing the worker.
 
 Each GPU worker generates a unique `worker_id` (`uuid4().hex[:8]`) at init and publishes independently. The server only accepts a `worker_id` of at most 63 bytes made of lowercase alphanumerics, `-` and `.`, with each dot-separated segment starting and ending alphanumeric, on `PublishMetadata`, `GetMetadata` and `UpdateStatus`. Custom producers emitting anything else, uppercase included, must change their IDs; records a Redis backend stored under such an ID before this check can still be listed but no longer fetched or updated. Workers use `torch.distributed.get_rank()` as their global rank (captures both TP and PP position).
@@ -1198,6 +1214,8 @@ vLLM's `process_weights_after_loading()` transforms model weights into kernel-fr
 For quant methods with `uses_meta_device`, vLLM's native loader runs `finalize_layerwise_processing()` after loading weights and before `process_weights_after_loading()`. ModelExpress uses the standalone `load_weights()` API inside its strategy chain, so its vLLM adapter mirrors that ordering for native, streamed, and RDMA target loads. For native and streamed checkpoint loading, skipping the layerwise finalizer can leave remaining online-FP8 parameters on the Meta device; Qwen3.5 then fails in `_C::static_scaled_fp8_quant` during post-load processing. Before finalizing online-quantized models, these two paths also run `gc.collect()` and empty the accelerator allocator cache, as native loading does in vLLM 0.32 and later; with InstantTensor this releases the blocks the loader left cached. Checkpoint loads without online quantization skip this cleanup. RDMA target preparation leaves the cache untouched and releases it only after a successful receive.
 
 RDMA target preparation uses `DummyModelLoader`. In the tested vLLM 0.29 online-FP8 path, the dummy loader has already materialized and quantized the online layers before the adapter's finalizer runs, leaving no pending layerwise work. The additional finalizer call leaves parameter and buffer layouts unchanged in this path.
+
+Some vLLM models build target-local tensors in their model-level `process_weights_after_loading()` hook; DeepSeek V4 derives `hc_attn_fn_broadcast` from `hc_attn_fn` there. A source that loaded from a checkpoint builds that tensor inside `load_weights()`, outside tensor capture, and does not publish it. The RDMA target therefore defers those finalizers while it runs post-load processing on dummy data and builds the tensors after the receive, also outside tensor capture, so its registered tensor names match the source manifest before and after the transfer.
 
 The solution: both source and target run `process_weights_after_loading()` first, then `adopt_hidden_tensors()` discovers transferable accelerator tensors on non-Module objects (quant configs, kernel objects), and finally `register_tensors()` collects everything for RDMA. The target runs post-processing on dummy data to establish the correct tensor layout and receives the real data, including hidden quant config tensors, via RDMA.
 
