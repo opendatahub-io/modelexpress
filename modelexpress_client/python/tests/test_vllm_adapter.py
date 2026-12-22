@@ -1672,6 +1672,63 @@ class TestModelOwnedShardSelection:
 
         assert calls == [(str(tmp_path), "pinned", rule)]
 
+    @pytest.mark.parametrize("has_unused_rule", [True, False])
+    @pytest.mark.parametrize("loader_takes_borrow", [True, False])
+    def test_model_borrow_rule_reaches_a_loader_that_accepts_it(
+        self, tmp_path, monkeypatch, has_unused_rule, loader_takes_borrow
+    ):
+        calls = []
+
+        class BorrowLoader:
+            def __init__(self, _load_config):
+                pass
+
+            def _get_weights_iterator(
+                self, model_uri, revision, is_unused_weight=None,
+                can_borrow_weight=None,
+            ):
+                calls.append((is_unused_weight, can_borrow_weight))
+                return iter(())
+
+        class OwnedLoader(BorrowLoader):
+            def _get_weights_iterator(
+                self, model_uri, revision, is_unused_weight=None
+            ):
+                calls.append((is_unused_weight, None))
+                return iter(())
+
+        streamer_module = ModuleType("vllm.model_executor.model_loader.runai_streamer_loader")
+        streamer_module.RunaiModelStreamerLoader = (
+            BorrowLoader if loader_takes_borrow else OwnedLoader
+        )
+        monkeypatch.setitem(
+            sys.modules,
+            "vllm.model_executor.model_loader.runai_streamer_loader",
+            streamer_module,
+        )
+        monkeypatch.setattr(
+            VllmAdapter, "_model_streamer_distributed_enabled", lambda self: False
+        )
+        monkeypatch.setattr(
+            "modelexpress.engines.vllm.adapter._is_speculative_draft",
+            lambda *_args: False,
+        )
+        adapter = VllmAdapter.__new__(VllmAdapter)
+        adapter.load_config = SimpleNamespace(model_loader_extra_config={})
+        adapter.model_config = SimpleNamespace(revision="pinned")
+        adapter.vllm_config = SimpleNamespace()
+        rule = lambda _name: False
+        borrow = lambda _name: True
+        model = SimpleNamespace(can_borrow_checkpoint_weight=borrow)
+        if has_unused_rule:
+            model.is_unused_checkpoint_weight = rule
+
+        adapter.build_model_streamer_weight_iter(str(tmp_path), model=model)
+
+        assert calls == [
+            (rule if has_unused_rule else None, borrow if loader_takes_borrow else None)
+        ]
+
 
 class TestLegacyMtpShardSelection:
     def _adapter_and_model(self, tmp_path, monkeypatch, module_name, class_name):
@@ -2019,6 +2076,12 @@ def test_discovery_includes_host_parameters(mock_accelerator_backend_cls):
         ("vllm.models.kimi_k3.nvidia.ops.latent_moe_tail", "KimiK3LatentMoETailOp", True),
         ("other_engine", "KimiK3LatentMoETailOp", False),
         ("vllm.models.kimi_k3.nvidia.ops.latent_moe_tail", "OtherOp", False),
+        ("vllm.model_executor.kernels.linear.cute_dsl.gemm_rs_ar", "GemmRsAr", True),
+        ("vllm.models.common.ops.gemm_rs_ar", "GemmRsAr", True),
+        ("other_engine", "GemmRsAr", False),
+        ("vllm.v1.attention.ops.dcp", "MLADCPManager", True),
+        ("vllm.v1.attention.ops.cp_common", "DirectCPWorkspace", True),
+        ("other_engine", "DirectCPWorkspace", False),
     ],
 )
 def test_discovery_keeps_exact_k3_collective_state_local(
@@ -2088,6 +2151,59 @@ def test_discovery_keeps_distributed_state_local(
     for tensor in (buffer_t, epochs, rank_data):
         assert (tensor.data_ptr() in registered_ptrs) is not excluded
     assert group.device_communicator.ca_comm.mnnvl_buffer_t is buffer_t
+
+
+def test_discovery_keeps_shared_gemm_rs_ar_local_on_every_holder(
+    mock_accelerator_backend_cls,
+):
+    adapter = VllmAdapter(_context_config(load_device="cpu"), _model_config())
+    adapter.accelerator_backend = mock_accelerator_backend_cls(torch_device_type="cpu")
+    op_cls = type(
+        "GemmRsAr", (), {"__module__": "vllm.model_executor.kernels.linear.cute_dsl.gemm_rs_ar"}
+    )
+    shared = op_cls()
+    shared.flags = torch.zeros(16, dtype=torch.int32)
+    shared.partial = torch.zeros(8, 4)
+    model = nn.Module()
+    for name in ("mlp", "self_attn", "kda"):
+        child = nn.Module()
+        child.gemm_rs_ar = shared
+        model.add_module(name, child)
+    model.mlp.quant = SimpleNamespace(scale=torch.ones(4))
+    registered = adapter.discover_tensors(LoadResult(value=model, model=model))
+    registered_ptrs = {t.data_ptr() for t in registered.values()}
+    assert model.mlp.quant.scale.data_ptr() in registered_ptrs
+    assert shared.flags.data_ptr() not in registered_ptrs
+    assert shared.partial.data_ptr() not in registered_ptrs
+    assert not any("gemm_rs_ar" in name for name in registered)
+
+
+def test_discovery_keeps_direct_dcp_workspaces_local(mock_accelerator_backend_cls):
+    adapter = VllmAdapter(_context_config(load_device="cpu"), _model_config())
+    adapter.accelerator_backend = mock_accelerator_backend_cls(torch_device_type="cpu")
+    base = type("DirectCPWorkspace", (), {"__module__": "vllm.v1.attention.ops.cp_common"})
+    a2a_cls = type("DirectDCPA2AWorkspace", (base,), {"__module__": "vllm.v1.attention.ops.dcp"})
+    a2a = a2a_cls()
+    a2a.received_output = torch.zeros(8, 4)
+    a2a.peer_output_ptrs = torch.tensor([1234, 5678], dtype=torch.int64)
+    a2a.epoch = torch.zeros(1, dtype=torch.int64)
+    manager_cls = type("MLADCPManager", (), {"__module__": "vllm.v1.attention.ops.dcp"})
+    manager = manager_cls()
+    manager.direct_a2a = a2a
+    manager.lse_scratch = torch.zeros(4)
+    attn = nn.Module()
+    attn.dcp_manager = manager
+    attn.quant = SimpleNamespace(scale=torch.ones(4))
+    other = nn.Module()
+    other.workspace = SimpleNamespace(ws=a2a)
+    model = nn.Module()
+    model.add_module("attn", attn)
+    model.add_module("other", other)
+    registered = adapter.discover_tensors(LoadResult(value=model, model=model))
+    registered_ptrs = {t.data_ptr() for t in registered.values()}
+    assert attn.quant.scale.data_ptr() in registered_ptrs
+    for tensor in (a2a.received_output, a2a.peer_output_ptrs, a2a.epoch, manager.lse_scratch):
+        assert tensor.data_ptr() not in registered_ptrs
 
 
 def test_apply_weight_iter_rejects_pairs_left_pending_after_replay():
