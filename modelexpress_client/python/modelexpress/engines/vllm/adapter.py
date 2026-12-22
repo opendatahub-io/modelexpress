@@ -27,7 +27,12 @@ from ...load_strategy.context import LoadContext, LoadResult
 from ...metadata.artifact_lifecycle import _is_loopback
 from ...metadata.client_factory import create_metadata_client
 from ...rank_utils import get_global_rank
-from ...tensor_utils import adopt_hidden_tensors, capture_tensor_attrs, collect_module_tensors
+from ...tensor_utils import (
+    adopt_hidden_tensors,
+    capture_tensor_attrs,
+    collect_module_tensors,
+    symmetric_memory_pointer_tables,
+)
 from .host_quantization import refresh_host_quantization_state
 from .source_identity import build_source_identity
 
@@ -79,6 +84,17 @@ def cold_start_expected_workers(vllm_config) -> int:
     ):
         expected *= getattr(parallel, name, 1) or 1
     return expected
+
+_PROCESS_LOCAL_HIDDEN_CLASSES = frozenset(
+    {
+        ("vllm.models.kimi_k3.nvidia.ops.latent_moe_tail", "KimiK3LatentMoETailOp"),
+        ("vllm.model_executor.kernels.linear.cute_dsl.gemm_rs_ar", "GemmRsAr"),
+        ("vllm.models.common.ops.gemm_rs_ar", "GemmRsAr"),
+        ("vllm.v1.attention.ops.dcp", "MLADCPManager"),
+        ("vllm.v1.attention.ops.cp_common", "DirectCPWorkspace"),
+    }
+)
+
 
 def _local_runtime_tensors(model: torch.nn.Module) -> list[torch.Tensor]:
     """Identify local attention and collective state by engine type."""
@@ -461,7 +477,13 @@ def cold_start_load_config(load_config):
     extra_config = {
         key: value
         for key, value in (getattr(load_config, "model_loader_extra_config", None) or {}).items()
-        if key not in {"memory_limit", "concurrency", "distributed"}
+        if key not in {
+            "memory_limit",
+            "concurrency",
+            "distributed",
+            "cpu_weight_files",
+            "cpu_memory_limit",
+        }
     }
     _set_load_config_extra_config(disk_config, extra_config)
     fmt = validate_cold_start_format()
@@ -541,6 +563,10 @@ class VllmAdapter(EngineAdapter):
     def _exclude_hidden_tensor_object(obj: object) -> bool:
         """Keep K3 peer pointers, barriers, and collective workspaces local.
 
+        Classes listed in _PROCESS_LOCAL_HIDDEN_CLASSES (K3 latent-MoE tail,
+        GEMM-RS/AR, MLA DCP manager, direct CP workspaces) are matched by
+        exact module and name anywhere in the MRO.
+
         Also keeps distributed process-group and communicator state local
         (GroupCoordinator, device communicators, custom all-reduce, symm_mem):
         their buffers hold peer-GPU memory, epochs, and rank-local pointers.
@@ -551,11 +577,7 @@ class VllmAdapter(EngineAdapter):
         """
         mro = type(obj).__mro__
         if any(
-            (cls.__module__, cls.__name__) in {
-                ("vllm.models.kimi_k3.nvidia.ops.latent_moe_tail",
-                 "KimiK3LatentMoETailOp"),
-                ("vllm.v1.attention.ops.cp_common", "DirectCPWorkspace"),
-            }
+            (cls.__module__, cls.__name__) in _PROCESS_LOCAL_HIDDEN_CLASSES
             for cls in mro
         ):
             return True
@@ -583,6 +605,7 @@ class VllmAdapter(EngineAdapter):
             self.accelerator_backend,
             exclude=exclude,
         )
+        local_tensors += symmetric_memory_pointer_tables(result.model)
         tensors = collect_module_tensors(
             result.model,
             self.accelerator_backend,
@@ -745,6 +768,17 @@ class VllmAdapter(EngineAdapter):
 
         loader = RunaiModelStreamerLoader(load_config)
         revision = getattr(self.model_config, "revision", None)
+        try:
+            loader_params = inspect.signature(loader._get_weights_iterator).parameters
+        except (TypeError, ValueError):
+            loader_params = {}
+
+        # Without the model's borrow rule, vLLM's RunAI loader clones every
+        # CPU-staged tensor, even those the model copies before the next one.
+        borrow = {}
+        can_borrow_weight = getattr(model, "can_borrow_checkpoint_weight", None)
+        if callable(can_borrow_weight) and "can_borrow_weight" in loader_params:
+            borrow["can_borrow_weight"] = can_borrow_weight
 
         is_unused_weight = getattr(model, "is_unused_checkpoint_weight", None)
         rule_source = "vLLM model"
@@ -754,19 +788,13 @@ class VllmAdapter(EngineAdapter):
             is_unused_weight = _legacy_draft_weight_rule(model)
             rule_source = "legacy vLLM MTP compatibility rule"
         if not callable(is_unused_weight):
-            return loader._get_weights_iterator(model_uri, revision)
+            return loader._get_weights_iterator(model_uri, revision, **borrow)
 
         # Once vLLM's RunAI loader accepts the model-owned rule, delegate the
         # entire selection path (including distributed agreement) to it.
-        try:
-            supports_rule = "is_unused_weight" in inspect.signature(
-                loader._get_weights_iterator
-            ).parameters
-        except (TypeError, ValueError):
-            supports_rule = False
-        if supports_rule:
+        if "is_unused_weight" in loader_params:
             return loader._get_weights_iterator(
-                model_uri, revision, is_unused_weight
+                model_uri, revision, is_unused_weight, **borrow
             )
 
         from vllm.model_executor.model_loader.weight_utils import (
